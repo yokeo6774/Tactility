@@ -1,0 +1,32 @@
+name: Build ES3C28P Firmware
+
+on:
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  BuildSdkEsp32S3:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: "Build SDK (generic-esp32s3)"
+        uses: ./.github/actions/build-sdk
+        with:
+          board_id: generic-esp32s3
+          arch: esp32s3
+
+  BuildFirmwareEs3c28p:
+    runs-on: ubuntu-latest
+    needs: [ BuildSdkEsp32S3 ]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: "Build Firmware (es3c28p)"
+        uses: ./.github/actions/build-firmware
+        with:
+          board_id: es3c28p
+          arch: esp32s3
