@@ -6,8 +6,9 @@ on:
 permissions: read-all
 
 env:
-  TT_RELEASE_VERSION: "0.8.0-aac"
-  TT_RELEASE_SOURCE: "yokeo6774/Tactility"
+  TT_RELEASE_VERSION: "0.8.0"
+  TT_RELEASE_SOURCE: "stable"
+  TT_BUILD_CHANNEL: "stable"
 
 jobs:
   BuildSdkEsp32S3:
