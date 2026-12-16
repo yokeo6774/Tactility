@@ -1,6 +1,6 @@
 #define L10N_APP "locationsettings"
 #include <Tactility/i18n/AppDomain.h>
-#include <Tactility/app/alertdialog/AlertDialog.h>
+#include <Tactility/app/dialog/Dialog.h>
 #include <Tactility/lvgl/Style.h>
 
 #include <app/event.h>
@@ -11,7 +11,7 @@
 
 #include <gps/gps.h>
 #include <gps/gps_settings.h>
-#include <gps_generic/gps_generic.h>
+#include <gps_uart/gps_uart.h>
 
 #include <location/location.h>
 
@@ -37,7 +37,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
-#include <format>
+#include <tactility/string/Format.hpp>
 #include <iterator>
 #include <localisation/tr.h>
 
@@ -76,6 +76,9 @@ struct Context {
     TaskEventGroup* eventGroup = nullptr;
     uint32_t enableBit = 0;
     uint32_t precisionBit = 0;
+    /** Signaled by the delete confirmation, which stores the pressed button in deleteResult first */
+    uint32_t deleteBit = 0;
+    int32_t deleteResult = WINDOW_DIALOG_DISMISSED;
     ::std::atomic<bool> requestedEnabled = false;
     ::std::atomic<LocationPrecision> requestedPrecision = LOCATION_PRECISION_PRECISE;
     // Valid while the window is shown
@@ -89,8 +92,9 @@ struct Context {
     // Filled by the app's task. The list shows shownSubscribers.
     std::vector<std::string> subscribers;
     std::vector<std::string> shownSubscribers;
-    // Set while a delete confirmation is pending
-    bool hasPendingDelete = false;
+    // Set from a delete button until the app's task has read the confirmation, which belongs to pendingDeleteIndex.
+    // Another delete button is ignored meanwhile, so it can't replace the target of the confirmation.
+    ::std::atomic<bool> hasPendingDelete = false;
     size_t pendingDeleteIndex = 0;
 };
 
@@ -106,11 +110,9 @@ std::string getStatusText() {
     if (location_get(&location) != ERROR_NONE) {
         return tr("Waiting for location...");
     }
-    std::string text;
-    auto output = ::std::back_inserter(text);
-    ::std::format_to(output, "{:.5f}, {:.5f}", location.latitude, location.longitude);
+    std::string text = tt::string::format("%.5f, %.5f", location.latitude, location.longitude).c_str();
     if (!::std::isnan(location.horizontal_accuracy)) {
-        ::std::format_to(output, " (±{:.0f} m)", location.horizontal_accuracy);
+        text += tt::string::format(" (±%.0f m)", static_cast<double>(location.horizontal_accuracy)).c_str();
     }
     text += i18n::format(tr("\nSource: {}"), { location.provider });
     return text;
@@ -190,11 +192,21 @@ void onAddGpsPressed(lv_event_t*) {
 void onDeleteGpsPressed(lv_event_t* event) {
     auto* ctx = static_cast<Context*>(lv_event_get_user_data(event));
     auto* device = static_cast<Device*>(lv_obj_get_user_data(lv_event_get_target_obj(event)));
+    if (ctx->hasPendingDelete) {
+        return;
+    }
     for (const auto& row : ctx->gpsConfigurationRows) {
         if (row.device == device) {
             ctx->pendingDeleteIndex = row.configurationIndex;
             ctx->hasPendingDelete = true;
-            alertdialog::start(ctx->appInstanceId, tr("Confirmation"), i18n::format(tr("Do you want to delete {}?"), { device->name }), ::std::vector<::std::string> { tr("Yes"), tr("No") });
+            const error_t error = dialog::alert(ctx->appInstanceId, tr("Confirmation"), i18n::format(tr("Do you want to delete {}?"), { device->name }), { tr("Yes"), tr("No") }, [](int32_t button, void* userData) {
+                auto* ctx = static_cast<Context*>(userData);
+                ctx->deleteResult = button;
+                task_event_group_signal(ctx->eventGroup, ctx->deleteBit);
+            }, ctx);
+            if (error != ERROR_NONE) {
+                ctx->hasPendingDelete = false;
+            }
             return;
         }
     }
@@ -231,8 +243,8 @@ std::string getConnectionDescription(Device* device) {
     auto* parent = device_get_parent(device);
     std::string result = parent != nullptr ? parent->name : "";
     if (device_is_compatible(device, "tactility,gps-generic")) {
-        const auto* config = static_cast<const GpsConfig*>(device->config);
-        ::std::format_to(::std::back_inserter(result), " {} bps", config->baud_rate);
+        const auto* config = static_cast<const GpsUartConfig*>(device->config);
+        result += tt::string::format(" %lu bps", static_cast<unsigned long>(config->baud_rate)).c_str();
     }
     return result;
 }
@@ -332,8 +344,13 @@ void createSubscribers(Context* ctx, lv_obj_t* parent) {
     lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_left(title, lv_obj_get_style_pad_left(card, LV_PART_MAIN), LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_all(card, 0, LV_STATE_DEFAULT);
 
+    // The card provides the background
     ctx->subscribersList = lvgl_list_create(card);
+    lv_obj_set_size(ctx->subscribersList, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_bg_opa(ctx->subscribersList, LV_OPA_TRANSP, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(ctx->subscribersList, 0, LV_STATE_DEFAULT);
     ctx->shownSubscribers.clear();
 }
 
@@ -426,6 +443,7 @@ int32_t appMain(int argc, char* argv[]) {
     ctx.eventGroup = &eventGroup;
     check(task_event_group_claim_bit(&eventGroup, &ctx.enableBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &ctx.precisionBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&eventGroup, &ctx.deleteBit) == ERROR_NONE);
 
     AppEventSubscription appEvents {};
     check(app_event_subscribe(&appEvents, &eventGroup) == ERROR_NONE);
@@ -448,24 +466,22 @@ int32_t appMain(int argc, char* argv[]) {
             location_set_precision(ctx.requestedPrecision);
         }
 
+        if ((flags & ctx.deleteBit) != 0 && ctx.hasPendingDelete) {
+            ctx.hasPendingDelete = false;
+            // The first button is "Yes"
+            if (ctx.deleteResult == 0) {
+                gps_settings_remove_configuration_at(ctx.pendingDeleteIndex);
+                lvgl_lock();
+                rebuildGpsDeviceList(&ctx);
+                lvgl_unlock();
+            }
+        }
+
         AppEvent event {};
         while (app_event_poll(&appEvents, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) {
                 shouldClose = true;
                 break;
-            }
-            if (event.type == APP_EVENT_RESULT) {
-                if (ctx.hasPendingDelete) {
-                    ctx.hasPendingDelete = false;
-                    // The first button is "Yes"
-                    if (event.result.result == 0) {
-                        gps_settings_remove_configuration_at(ctx.pendingDeleteIndex);
-                        lvgl_lock();
-                        rebuildGpsDeviceList(&ctx);
-                        lvgl_unlock();
-                    }
-                }
-                app_manager_stop(event.result.launch_id);
             }
         }
 

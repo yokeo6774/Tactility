@@ -29,9 +29,11 @@
 @widget icon_button_tonal: lvgl_icon_button_tonal_class;
 @widget sliderbox: lvgl_sliderbox_class;
 @widget card: lvgl_card_class;
+@widget tile_card: lvgl_tile_card_class;
 @widget focus_container: lvgl_focus_container_class;
 @widget chip: lvgl_chip_class;
 @widget badge: lvgl_badge_class;
+@widget warning_badge: lvgl_warning_badge_class;
 @widget page_indicator: lvgl_page_indicator_class;
 @widget page_indicator_dot: lvgl_page_indicator_dot_class;
 @widget step_indicator: lvgl_step_indicator_class;
@@ -40,6 +42,11 @@
 @widget flex_list_text: lvgl_list_text_class;
 @widget flex_list_button: lvgl_list_button_class;
 @widget text_button: lvgl_text_button_class;
+@widget pathbar_button: lvgl_pathbar_button_class;
+@widget tabs: lvgl_tabs_class;
+@widget tabs_tab: lvgl_tabs_tab_class;
+@widget statusline: lvgl_statusline_class;
+@widget statusline_dot: lvgl_statusline_dot_class;
 
 // ============================================================
 // 1. Base tokens
@@ -109,11 +116,13 @@
 
 // Borders and indicators
 @border: @line-thin;
-@focus-width: ((@line-thin) + ((@line-medium) - (@line-thin)) * $size / 100);
+// The width of the selection outline of everything that can be selected: the launcher, the system bars and the widgets
+@selection-width: if($size / 40 == 0, 1dp, 2dp);
+@focus-width: @selection-width;
 @focus-offset: ((@line-thin) + ((@line-medium) - (@line-thin)) * $size / 100);
 @edit-width: ((@line-medium) + ((@line-thick) - (@line-medium)) * $size / 100);
 // Drawn inside the widget, for widgets with little room around them (icon buttons)
-@focus-inset-width: ((@line-thin) + ((@line-medium) - (@line-thin)) * $size / 100);
+@focus-inset-width: @selection-width;
 @focus-inverted-gap: ((1) + ((2dp) - (1)) * $size / 100);
 
 // Motion
@@ -166,7 +175,10 @@
 
 // Badge (lvgl_badge_create): a small dot that marks an item, e.g. a favourite
 @badge-color: @color-on-surface;
-@badge-size: ((4) + ((6dp) - (4)) * $size / 100);
+@badge-size: ((6) + ((8dp) - (6)) * $size / 100);
+// Warning badge (lvgl_warning_badge_create): a triangle with an exclamation mark, e.g. on an app that needs an update
+@warning-badge-color: @color-on-surface;
+@warning-badge-mark-color: @color-surface;
 
 // Scrollbar
 @scrollbar-color: @color-on-surface;
@@ -284,12 +296,25 @@
 @list-item-gap: ((3) + ((@space-4) - (3)) * $spacing / 100);
 @list-divider-color: @color-outline;
 
-// Tabs: the tab bar is a navigation bar, the selected tab is an inverted pill
+// Tabs: the tabs are a navigation bar, the selected tab is an inverted pill
 @tabs-pad: ((2) + ((@space-1) - (2)) * $spacing / 100);
 @tabs-gap: ((2) + ((@space-1) - (2)) * $spacing / 100);
 @tab-pad: ((2) + ((@space-1) - (2)) * $spacing / 100);
 @tab-shape: @shape-control;
 @tab-page-pad: @density-container-pad;
+
+// Statusline (lvgl_statusline_create): the levels are shapes, as there are no colours.
+// OK is a filled circle, a warning an outlined circle and an error a filled square.
+@statusline-dot-size: ((5) + ((7dp) - (5)) * $size / 100);
+@statusline-pad-hor: ((4) + ((@space-3) - (4)) * $spacing / 100);
+@statusline-pad-ver: 4dp + ((1) + ((@space-1) - (1)) * $spacing / 100);
+@statusline-gap: ((3) + ((6dp) - (3)) * $spacing / 100);
+
+// Tabs (lvgl_tabs_create): Material 3 primary tabs, the selected tab has an indicator above the divider
+@tabs-indicator-width: @line-thick;
+@tabs-pad-hor: ((3) + ((@space-4) - (3)) * $spacing / 100);
+@tabs-pad-ver: ((2) + ((@space-3) - (2)) * $spacing / 100);
+@tabs-icon-gap: ((2) + ((@space-1) - (2)) * $spacing / 100);
 
 // Dialog
 @dialog-color: @color-surface;
@@ -476,6 +501,11 @@ badge {
     bgOpa: cover;
 }
 
+warning_badge {
+    bgColor: @warning-badge-color;
+    textColor: @warning-badge-mark-color;
+}
+
 chip {
     bgColor: @color-surface;
     bgOpa: cover;
@@ -511,6 +541,21 @@ text_button {
     radius: @button-shape;
     padHor: @button-pad-hor;
     padVer: @button-pad-ver;
+    padGap: @button-gap;
+    // Room for the focus ring, which the parent would clip
+    marginAll: @focus-width + @focus-offset;
+}
+
+// An outlined button with less padding to fit the toolbar of a path bar
+pathbar_button {
+    bgColor: @button-container-color;
+    bgOpa: cover;
+    textColor: @button-label-color;
+    borderColor: @button-border-color;
+    borderWidth: @button-border-width;
+    radius: @button-shape;
+    padHor: @button-pad-hor;
+    padVer: (@button-pad-ver * 3 / 4);
     padGap: @button-gap;
     // Room for the focus ring, which the parent would clip
     marginAll: @focus-width + @focus-offset;
@@ -704,6 +749,8 @@ field {
 
 field_focused {
     borderWidth: @field-focused-border-width;
+    // The padding gives back what the thicker border takes, so the content area of the field keeps its size
+    padAll: ((@field-pad) - ((@field-focused-border-width) - (@field-border-width)));
 }
 
 field_cursor {
@@ -772,7 +819,6 @@ list {
     padHor: 0;
     padVer: 0;
     padGap: 0;
-    clipCorner: true;
 }
 
 list_item {
@@ -787,6 +833,12 @@ list_item {
     padColumn: @list-item-gap;
 }
 
+// A highlighted item has round corners, so it stays inside a rounded card without the card clipping its corners,
+// which would take much LVGL stack. Only in these states, as it would bend the ends of the dividers.
+list_item_highlight {
+    radius: @shape-container;
+}
+
 list_subheader {
     textFont: $fontSmall;
     textDecor: underline;
@@ -795,14 +847,14 @@ list_subheader {
     padBottom: @list-pad;
 }
 
-tabs {
+tabview_tabs {
     bgOpa: transp;
     borderWidth: 0;
     padAll: @tabs-pad;
     padGap: @tabs-gap;
 }
 
-tab {
+tabview_tab {
     bgOpa: transp;
     textColor: @color-on-surface;
     borderWidth: 0;
@@ -810,8 +862,65 @@ tab {
     padAll: @tab-pad;
 }
 
-tab_page {
+tabview_page {
     padAll: @tab-page-pad;
+}
+
+statusline {
+    bgOpa: transp;
+    textColor: @color-on-surface;
+    padHor: @statusline-pad-hor;
+    padVer: @statusline-pad-ver;
+    padGap: @statusline-gap;
+}
+
+statusline_dot {
+    width: @statusline-dot-size;
+    height: @statusline-dot-size;
+    radius: circle;
+    bgColor: @color-on-surface;
+    bgOpa: cover;
+    borderColor: @color-on-surface;
+    borderWidth: 0;
+    borderOpa: cover;
+}
+
+statusline_dot_warning {
+    bgOpa: transp;
+    borderWidth: @border;
+}
+
+statusline_dot_error {
+    radius: 0;
+}
+
+tabs {
+    bgOpa: transp;
+    borderSide: bottom;
+    borderWidth: @border;
+    borderColor: @color-outline;
+    radius: 0;
+    padAll: 0;
+    padGap: 0;
+}
+
+// Every tab has the indicator's border, so the label doesn't move when the tab is selected
+tabs_tab {
+    bgOpa: transp;
+    textColor: @color-on-surface;
+    radius: 0;
+    padHor: @tabs-pad-hor;
+    padVer: @tabs-pad-ver;
+    // Between the icon and the label
+    padGap: @tabs-icon-gap;
+    borderSide: bottom;
+    borderWidth: @tabs-indicator-width;
+    borderOpa: transp;
+}
+
+tabs_tab_selected {
+    borderColor: @color-primary;
+    borderOpa: cover;
 }
 
 dialog {
@@ -1016,11 +1125,11 @@ apply(tabview > obj[1]) {
 }
 
 apply(tabview > obj[0]) {
-    tabs: default;
+    tabview_tabs: default;
 }
 
 apply(tabview > * > obj) {
-    tab_page: default;
+    tabview_page: default;
     scrollbar: part.scrollbar;
 }
 
@@ -1045,7 +1154,7 @@ apply(obj) {
 // Buttons
 
 apply(tabview > *[0] > button) {
-    tab: default;
+    tabview_tab: default;
     inverted: state.pressed;
     inverted: state.checked;
     focus_ring: state.focusKey;
@@ -1114,6 +1223,13 @@ apply(menu_sidebar_header_cont > button, menu_main_header_cont > button, win > o
 
 apply(text_button) {
     text_button: default;
+    inverted: state.pressed;
+    focus_ring: state.focusKey;
+    disabled: state.disabled;
+}
+
+apply(pathbar_button) {
+    pathbar_button: default;
     inverted: state.pressed;
     focus_ring: state.focusKey;
     disabled: state.disabled;
@@ -1193,6 +1309,33 @@ apply(badge) {
     badge: default;
 }
 
+apply(warning_badge) {
+    warning_badge: default;
+}
+
+apply(statusline) {
+    statusline: default;
+}
+
+apply(statusline_dot) {
+    statusline_dot: default;
+    statusline_dot_warning: state.user1;
+    statusline_dot_error: state.user2;
+}
+
+apply(tabs) {
+    tabs: default;
+}
+
+apply(tabs_tab) {
+    tabs_tab: default;
+    tabs_tab_selected: state.checked;
+    inverted: state.pressed;
+    focus_ring_inset: state.focusKey;
+    edit_ring_inset: state.edited;
+    disabled: state.disabled;
+}
+
 apply(chip) {
     chip: default;
     inverted: state.checked;
@@ -1204,7 +1347,13 @@ apply(chip) {
 
 apply(card) {
     card: default;
+    // A card that is selected, e.g. a launcher tile, shows the selection outline of the theme
+    focus_ring: state.focusKey;
     scrollbar: part.scrollbar;
+}
+
+apply(tile_card) {
+    @include card;
 }
 
 apply(focus_container) {
@@ -1326,6 +1475,9 @@ apply(list_button) {
     inverted: state.pressed;
     inverted: state.focusKey;
     disabled: state.disabled;
+    list_item_highlight: state.pressed;
+    list_item_highlight: state.focusKey;
+    list_item_highlight: state.checked;
 }
 
 apply(flex_list) {
@@ -1343,6 +1495,9 @@ apply(flex_list_button) {
     inverted: state.pressed;
     inverted: state.focusKey;
     disabled: state.disabled;
+    list_item_highlight: state.pressed;
+    list_item_highlight: state.focusKey;
+    list_item_highlight: state.checked;
 }
 
 apply(table) {

@@ -2,8 +2,10 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
+#include <http/client.h>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/error.h>
 
@@ -109,7 +111,8 @@ error_t http_download_poll(struct HttpDownloadSubscription* sub, struct HttpDown
  * server against the PEM certificate @a cert_pem, and writes the response body to
  * @a target_path.
  * @param[in] url the URL to download
- * @param[in] cert_pem PEM certificate text used to verify the server, copied before this returns
+ * @param[in] cert_pem PEM certificate text used to verify the server, copied before this returns.
+ * Empty uses the trusted root certificates of the platform: the certificate bundle on ESP32, the system certificates on the simulator.
  * @param[in] target_path path to write the downloaded file to
  * @param[in] sub subscription to notify on completion, already registered via
  * http_download_subscribe(); must stay alive (and stationary) at least until
@@ -126,6 +129,23 @@ error_t http_download_start(
 );
 
 /**
+ * Starts a download like http_download_start(), with a client that connects as @a config says.
+ * @param[in] url the URL to download
+ * @param[in] target_path path to write the downloaded file to
+ * @param[in] config how to connect, see http_client_config_init(). Copied before this returns, including the certificate text.
+ * @param[in] sub subscription to notify on completion, see http_download_start()
+ * @retval ERROR_NONE the download task was started
+ * @retval ERROR_INVALID_ARGUMENT @a sub is not currently subscribed
+ * @retval ERROR_OUT_OF_MEMORY failed to allocate the download task
+ */
+error_t http_download_start_with_config(
+    const char* url,
+    const char* target_path,
+    const struct HttpClientConfig* config,
+    struct HttpDownloadSubscription* sub
+);
+
+/**
  * Request cancellation of @a sub's in-flight download. Best-effort and asynchronous: the
  * download task only checks for this periodically (between I/O steps), so it keeps running for
  * a short while after this returns. If you still want the outcome, poll as usual - it finishes
@@ -137,6 +157,15 @@ error_t http_download_start(
  * @retval ERROR_INVALID_STATE @a sub is not currently subscribed
  */
 error_t http_download_cancel(struct HttpDownloadSubscription* sub);
+
+/**
+ * Get the number of bytes of the response body that @a sub's download has received so far.
+ * @param[in] sub subscription for the download, as passed to http_download_subscribe()
+ * @param[out] out_bytes the received bytes
+ * @retval ERROR_NONE on success
+ * @retval ERROR_INVALID_STATE @a sub is not currently subscribed
+ */
+error_t http_download_get_received(const struct HttpDownloadSubscription* sub, size_t* out_bytes);
 
 #ifdef __cplusplus
 }

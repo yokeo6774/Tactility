@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+#define LV_USE_PRIVATE_API 1
+#include <lvgl.h>
 #include <lvgl/grid_navigation.h>
+
+#include <tactility/drivers/pointer.h>
+#include <tactility/drivers/touch.h>
 
 static void remove_from_group(lv_obj_t* child) {
     if (lv_obj_get_group(child) != nullptr) {
@@ -211,7 +216,21 @@ void lvgl_grid_navigation_remove(lv_obj_t* container) {
     }
 }
 
+void lvgl_grid_navigation_focus_without_touch(lv_obj_t* container, lv_obj_t* child) {
+    if (device_has_active_by_type(&POINTER_TYPE) || device_has_active_by_type(&TOUCH_TYPE)) {
+        return;
+    }
+    lv_obj_update_layout(container);
+    lv_group_focus_obj(container);
+    lv_gridnav_set_focused(container, child, LV_ANIM_OFF);
+}
+
 void lvgl_grid_navigation_step(lv_group_t* group, bool next) {
+    // A widget that is being edited, e.g. a list the user entered to select its items, gets the steps as keys
+    if (lv_group_get_editing(group) && lv_group_get_focused(group) != nullptr) {
+        lv_group_send_data(group, next ? LV_KEY_DOWN : LV_KEY_UP);
+        return;
+    }
     lv_obj_t* focused = lv_group_get_focused(group);
     if (lvgl_grid_navigation_is_container(focused)) {
         lv_obj_t* focused_child = lvgl_grid_navigation_get_focused(focused);

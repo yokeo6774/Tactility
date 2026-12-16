@@ -1,5 +1,5 @@
 #include "SimulatorProfile.h"
-#include "drivers/sdl_display.h"
+#include <sdl/sdl_display.h>
 
 #include <app/manager.h>
 
@@ -19,26 +19,13 @@
 
 constexpr auto* TAG = "Simulator";
 
-extern "C" {
-
-extern Driver sdl_display_driver;
-extern Driver sdl_touch_driver;
-extern Driver sdl_keyboard_driver;
-
-static Driver* const simulator_drivers[] = {
-    &sdl_display_driver,
-    &sdl_touch_driver,
-    &sdl_keyboard_driver,
-    nullptr
-};
-
-}
-
 // These devices have no real bus to attach to (SDL has no notion of one), but every non-root
 // device is still expected to have a parent (see Device::parent) - they're parented to root once
 // it's available below.
 static SdlDisplayConfig sdl_display_config = {};
 static Device sdl_display_device {};
+static Device sdl_backlight_device {};
+static Device sdl_audio_device {};
 static Device sdl_pointer_device {};
 static Device sdl_keyboard_device {};
 
@@ -99,6 +86,11 @@ static void on_root_started(Device* device, DeviceEvent event, void* context) {
     };
 
     construct_add_start(&sdl_display_device, device, "display0", &sdl_display_config, "tactility,sdl-display");
+    // A monochrome display has no backlight to dim
+    if (!profile.mono) {
+        construct_add_start(&sdl_backlight_device, &sdl_display_device, "backlight0", nullptr, "tactility,sdl-backlight");
+    }
+    construct_add_start(&sdl_audio_device, device, "audio0", nullptr, "tactility,sdl-audio");
     if (profile.touch) {
         construct_add_start(&sdl_pointer_device, device, "touch0", nullptr, "tactility,sdl-touch");
     }
@@ -138,7 +130,7 @@ Module simulator_module = {
     .name = "simulator",
     .start = start,
     .stop = stop,
-    .drivers = simulator_drivers,
+    .drivers = nullptr,
     .symbols = nullptr,
     .internal = nullptr
 };

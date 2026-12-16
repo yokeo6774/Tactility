@@ -41,6 +41,12 @@ PropertiesFile* properties_file_open(const char* path);
  */
 error_t properties_file_close(PropertiesFile* file);
 
+/**
+ * Releases the instance without writing anything. Use it after only reading, as properties_file_close() writes the
+ * contents that were read back to the file, which can overwrite a change that another thread made in the meantime.
+ */
+void properties_file_discard(PropertiesFile* file);
+
 bool properties_file_has(const PropertiesFile* file, const char* key);
 
 /**
@@ -53,6 +59,9 @@ error_t properties_file_get(const PropertiesFile* file, const char* key, char* o
 /** Sets the value in the in-memory cache; only persisted to the backing file by
  * properties_file_close(). */
 void properties_file_set(PropertiesFile* file, const char* key, const char* value);
+
+/** Removes the key from the in-memory cache, if it is there. Only persisted to the backing file by properties_file_close(). */
+void properties_file_remove(PropertiesFile* file, const char* key);
 
 typedef void (*PropertiesFileVisitorFn)(const char* key, const char* value, void* context);
 

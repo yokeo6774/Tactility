@@ -2,18 +2,18 @@
 #include <Tactility/i18n/AppDomain.h>
 #include <Tactility/lvgl/Style.h>
 #include <Tactility/Timer.h>
+#include <Tactility/app/shutdown/Shutdown.h>
 
 #include <app/event.h>
-#include <app/manager.h>
 #include <app/manifest.h>
 #include <app/scheduler.h>
-#include <app/start.h>
 
 #include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/check.h>
 #include <tactility/device.h>
 #include <tactility/drivers/power_supply.h>
+#include <tactility/power.h>
 #include <tactility/time.h>
 
 #include <lvgl/lvgl.h>
@@ -79,6 +79,16 @@ void setPropertyLabelText(lv_obj_t* label, PowerSupplyProperty property, const P
     }
 }
 
+/** Hides the label while the value isn't available, e.g. when no battery is connected */
+void updatePropertyLabel(::Device* device, PowerSupplyProperty property, lv_obj_t* label) {
+    PowerSupplyPropertyValue value;
+    const bool available = power_supply_get_property(device, property, &value) == ERROR_NONE;
+    if (available) {
+        setPropertyLabelText(label, property, value);
+    }
+    lv_obj_set_hidden(label, !available);
+}
+
 void updateUi(Context* ctx) {
     lvgl_lock();
 
@@ -91,11 +101,8 @@ void updateUi(Context* ctx) {
             lv_obj_set_state(entry.quickChargeSwitch, LV_STATE_CHECKED, power_supply_is_quick_charge_enabled(entry.device));
         }
 
-        PowerSupplyPropertyValue value;
         for (auto& widget : entry.propertyWidgets) {
-            if (power_supply_get_property(entry.device, widget.property, &value) == ERROR_NONE) {
-                setPropertyLabelText(widget.label, widget.property, value);
-            }
+            updatePropertyLabel(entry.device, widget.property, widget.label);
         }
     }
 
@@ -137,17 +144,8 @@ void onQuickChargeChanged(lv_event_t* event) {
     }
 }
 
-bool isPowerOffAppRegistered() {
-    ::AppManifest manifest;
-    return app_manager_find_manifest("tactility.poweroff", &manifest) == ERROR_NONE;
-}
-
 void onPowerOffPressed(lv_event_t* /*event*/) {
-    AppStartContext context;
-    uint32_t instance_id = 0;
-    if (app_start_context_from_id("tactility.poweroff", &context) == ERROR_NONE) {
-        app_start_with_context(&context, &instance_id);
-    }
+    shutdown::start(shutdown::MODE_POWER_OFF);
 }
 
 void createWidgets(lv_obj_t* parent, void* userData) {
@@ -176,6 +174,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     ctx->entries.clear();
     ctx->entries.reserve(devices.size());
 
+    const bool power_off_supported = power_is_supported(POWER_ACTION_POWER_OFF);
     for (size_t i = 0; i < devices.size(); i++) {
         ::Device* device = devices[i];
 
@@ -233,7 +232,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
             entry.quickChargeSwitch = qc_switch;
         }
 
-        if (power_supply_supports_power_off(device) && isPowerOffAppRegistered()) {
+        if (i == 0 && power_off_supported) {
             lv_obj_t* power_off_container = lv_obj_create(card);
             lv_obj_set_width(power_off_container, LV_PCT(100));
             lv_obj_set_height(power_off_container, LV_SIZE_CONTENT);
@@ -253,11 +252,10 @@ void createWidgets(lv_obj_t* parent, void* userData) {
             lv_obj_add_event_cb(power_off_button, onPowerOffPressed, LV_EVENT_SHORT_CLICKED, nullptr);
         }
 
-        PowerSupplyPropertyValue value;
         for (auto property : DISPLAYED_PROPERTIES) {
-            if (power_supply_get_property(device, property, &value) == ERROR_NONE) {
+            if (power_supply_supports_property(device, property)) {
                 lv_obj_t* label = lv_label_create(card);
-                setPropertyLabelText(label, property, value);
+                updatePropertyLabel(device, property, label);
                 entry.propertyWidgets.push_back({ property, label });
             }
         }

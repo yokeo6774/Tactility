@@ -3,16 +3,23 @@ on:
   push:
     branches:
       - main
+      - beta
+      - stable
   pull_request:
     types: [ opened, synchronize, reopened ]
 jobs:
+  # Promotions (pull requests from main into beta and from beta into stable) are skipped. The push of the head branch already ran them on the same commit, and cancelling them would mark that commit as cancelled.
   TactilityTests:
+    if: github.event_name != 'pull_request' || !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))
     runs-on: ubuntu-latest
     steps:
       - name: "Checkout repo"
         uses: actions/checkout@v6
         with:
           submodules: recursive
+      # SDL only builds the backends of the audio libraries that have their headers installed. The simulator plays sound with SDL.
+      - name: "Install Audio Dependencies for SDL"
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libpulse-dev libpipewire-0.3-dev
       - name: "Configure Project"
         uses: threeal/cmake-action@v1.3.0
       - name: "Prepare Project"
@@ -20,8 +27,12 @@ jobs:
       - name: "Build Tests"
         run: cmake --build build --target build-tests
       - name: "Run Tests"
-        run: ctest --test-dir build/Tests
+        shell: bash
+        run: |
+          # Prints the output of failing tests only, without the log lines of the kernel and the modules
+          ctest --test-dir build/Tests --output-on-failure | grep -v -P '^\x1b\[[0-9;]*m [VDIWE] \('
   DevicetreeTests:
+    if: github.event_name != 'pull_request' || !((github.head_ref == 'main' && github.base_ref == 'beta') || (github.head_ref == 'beta' && github.base_ref == 'stable'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include <termios.h>
 #include <unistd.h>
 
 #ifdef ESP_PLATFORM
@@ -78,7 +79,24 @@ int main(int argc, char* argv[]) {
         return status;
     }
 
+    // The session reads Ctrl+C as a key, so a shell that runs this one doesn't send it as SIGINT
+    termios attributes {};
+    if (tcgetattr(STDIN_FILENO, &attributes) == 0) {
+        attributes.c_lflag &= ~ISIG;
+        tcsetattr(STDIN_FILENO, TCSANOW, &attributes);
+    }
+
     LineEditor::setTerminalColumns(getTerminalColumns());
+
+    // "<name> <script> [arguments...]" runs the script first, like a command that is typed in the session
+    if (argc >= 2) {
+        int found = 0;
+        Shell::runCommand(argc - 1, argv + 1, &found);
+        if (found == 0) {
+            printf("shell: %s: not found\n", argv[1]);
+        }
+        endLineIfNeeded();
+    }
 
     puts("Type 'exit' to quit shell.");
 

@@ -75,6 +75,8 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_manager_stop),
     DEFINE_MODULE_SYMBOL(app_manager_get_state),
     DEFINE_MODULE_SYMBOL(app_manager_find_manifest),
+    DEFINE_MODULE_SYMBOL(app_manager_set_file_extensions),
+    DEFINE_MODULE_SYMBOL(app_manager_find_file_handler),
     DEFINE_MODULE_SYMBOL(app_manager_for_each_manifest),
     DEFINE_MODULE_SYMBOL(app_manager_add),
     DEFINE_MODULE_SYMBOL(app_manager_remove),
@@ -84,14 +86,18 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_manager_remove_package_listener),
     DEFINE_MODULE_SYMBOL(app_manager_find_package),
     DEFINE_MODULE_SYMBOL(app_manager_for_each_package),
+    DEFINE_MODULE_SYMBOL(app_manager_get_app_id),
     DEFINE_MODULE_SYMBOL(app_manager_get_topmost_instance_id),
     DEFINE_MODULE_SYMBOL(app_manager_get_topmost_app_id),
+    DEFINE_MODULE_SYMBOL(app_manager_is_running),
+    DEFINE_MODULE_SYMBOL(app_manager_find_running_instance),
     DEFINE_MODULE_SYMBOL(app_manager_install_path_add),
     DEFINE_MODULE_SYMBOL(app_manager_install_path_scan),
     DEFINE_MODULE_SYMBOL(app_manager_install_path_uninstall),
     // app/manifest
     DEFINE_MODULE_SYMBOL(app_manifest_id_is_valid),
     DEFINE_MODULE_SYMBOL(app_manifest_name_is_valid),
+    DEFINE_MODULE_SYMBOL(app_manifest_localised_name_is_valid),
     DEFINE_MODULE_SYMBOL(app_manifest_stack_size_is_valid),
     // app/memory
     DEFINE_MODULE_SYMBOL(app_memory_record_alloc),
@@ -99,6 +105,8 @@ static const ModuleSymbol SYMBOLS[] = {
     // app/package_manifest
     DEFINE_MODULE_SYMBOL(app_package_manifest_parse),
     DEFINE_MODULE_SYMBOL(app_package_manifest_is_compatible),
+    DEFINE_MODULE_SYMBOL(app_package_manifest_is_sdk_compatible),
+    DEFINE_MODULE_SYMBOL(app_package_manifest_get_localised_name),
     // app/paths
     DEFINE_MODULE_SYMBOL(app_paths_get_user_data_directory),
     DEFINE_MODULE_SYMBOL(app_paths_get_user_data_path),
@@ -124,6 +132,7 @@ static const ModuleSymbol SYMBOLS[] = {
     DEFINE_MODULE_SYMBOL(app_start_for_result),
     DEFINE_MODULE_SYMBOL(app_start_with_streams),
     DEFINE_MODULE_SYMBOL(app_start_for_result_with_streams),
+    DEFINE_MODULE_SYMBOL(app_start_file),
     // app/stream
     DEFINE_MODULE_SYMBOL(app_stream_bind_alias_fd),
     DEFINE_MODULE_SYMBOL(app_stream_subscribe),

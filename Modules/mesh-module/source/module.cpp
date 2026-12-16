@@ -10,6 +10,7 @@
 #include <tactility/module.h>
 #include <tactility/concurrent/mutex.h>
 #include <tactility/log.h>
+#include <tactility/safe_mode.h>
 #include <tactility/system_event.h>
 
 #include <atomic>
@@ -34,7 +35,7 @@ extern "C" {
 
 // Radios can start after this module does, so the service only starts once all devices are up
 static void start_service_if_enabled() {
-    if (mesh_service_should_auto_start() && service_manager_start(mesh_service_manifest.id) != ERROR_NONE) {
+    if (!safe_mode_is_active() && mesh_service_should_auto_start() && service_manager_start(mesh_service_manifest.id) != ERROR_NONE) {
         LOG_E(TAG, "Failed to start the service");
     }
 }
@@ -112,6 +113,9 @@ static const ModuleSymbol mesh_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(mesh_state_to_string),
     DEFINE_MODULE_SYMBOL(mesh_set_node_name),
     DEFINE_MODULE_SYMBOL(mesh_get_node_name),
+    DEFINE_MODULE_SYMBOL(mesh_get_info),
+    DEFINE_MODULE_SYMBOL(mesh_set_rx_boosted_gain),
+    DEFINE_MODULE_SYMBOL(mesh_get_rx_boosted_gain),
     DEFINE_MODULE_SYMBOL(mesh_is_available),
     DEFINE_MODULE_SYMBOL(mesh_get_radio_count),
     DEFINE_MODULE_SYMBOL(mesh_get_radio_name),
@@ -140,15 +144,31 @@ static const ModuleSymbol mesh_module_symbols[] = {
     DEFINE_MODULE_SYMBOL(mesh_message_get),
     DEFINE_MODULE_SYMBOL(mesh_history_get),
     DEFINE_MODULE_SYMBOL(mesh_conversation_get),
+    DEFINE_MODULE_SYMBOL(mesh_delete_conversation),
+    DEFINE_MODULE_SYMBOL(mesh_get_unread),
+    DEFINE_MODULE_SYMBOL(mesh_get_conversation_notifications),
+    DEFINE_MODULE_SYMBOL(mesh_set_conversation_notifications),
+    DEFINE_MODULE_SYMBOL(mesh_mark_read),
+    DEFINE_MODULE_SYMBOL(mesh_mark_all_read),
     DEFINE_MODULE_SYMBOL(mesh_get_contacts),
     DEFINE_MODULE_SYMBOL(mesh_add_contact),
     DEFINE_MODULE_SYMBOL(mesh_remove_contact),
     DEFINE_MODULE_SYMBOL(mesh_get_contact_uri),
+    DEFINE_MODULE_SYMBOL(mesh_request_telemetry),
+    DEFINE_MODULE_SYMBOL(mesh_get_telemetry),
+    DEFINE_MODULE_SYMBOL(mesh_set_contact_telemetry_sharing),
+    DEFINE_MODULE_SYMBOL(mesh_get_contact_telemetry_sharing),
+    DEFINE_MODULE_SYMBOL(mesh_set_telemetry_sharing_enabled),
+    DEFINE_MODULE_SYMBOL(mesh_is_telemetry_sharing_enabled),
     DEFINE_MODULE_SYMBOL(mesh_get_nodes),
     DEFINE_MODULE_SYMBOL(mesh_get_channels),
     DEFINE_MODULE_SYMBOL(mesh_set_channel),
+    DEFINE_MODULE_SYMBOL(mesh_get_channel_uri),
     DEFINE_MODULE_SYMBOL(mesh_remove_channel),
     DEFINE_MODULE_SYMBOL(mesh_send_advert),
+    DEFINE_MODULE_SYMBOL(mesh_set_contact_path),
+    DEFINE_MODULE_SYMBOL(mesh_reset_contact_path),
+    DEFINE_MODULE_SYMBOL(mesh_get_contact_path),
     DEFINE_MODULE_SYMBOL(mesh_event_subscribe),
     DEFINE_MODULE_SYMBOL(mesh_event_unsubscribe),
     DEFINE_MODULE_SYMBOL(mesh_event_poll),

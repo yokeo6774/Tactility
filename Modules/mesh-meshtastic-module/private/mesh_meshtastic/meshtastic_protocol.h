@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include <meshtastic/apponly.pb.h>
+#include <meshtastic/mesh.pb.h>
+#include <meshtastic/portnums.pb.h>
+#include <meshtastic/telemetry.pb.h>
+
 #include <tactility/std/string.hpp>
 #include <tactility/std/vector.hpp>
 
@@ -11,14 +16,6 @@ constexpr uint32_t MESHTASTIC_BROADCAST = 0xFFFFFFFF;
 constexpr size_t MESHTASTIC_HEADER_SIZE = 16;
 constexpr size_t MESHTASTIC_MAX_PAYLOAD_SIZE = 237;
 constexpr uint8_t MESHTASTIC_DEFAULT_HOP_LIMIT = 3;
-
-/** Port numbers of the Data payload */
-enum class MeshtasticPort : uint32_t {
-    TextMessage = 1,
-    Position = 3,
-    NodeInfo = 4,
-    Routing = 5,
-};
 
 /** The 16-byte over-the-air header, little-endian */
 struct MeshtasticHeader {
@@ -34,19 +31,13 @@ struct MeshtasticHeader {
     uint8_t relayNode = 0;
 };
 
-/** The decoded Data protobuf, limited to the fields this backend uses */
-struct MeshtasticData {
-    MeshtasticPort port = MeshtasticPort::TextMessage;
-    tt::std::vector<uint8_t> payload;
-    bool wantResponse = false;
-    uint32_t requestId = 0;
-};
+constexpr size_t MESHTASTIC_PUBLIC_KEY_SIZE = 32;
+/** The authentication tag and the extra nonce that follow a public key encrypted payload */
+constexpr size_t MESHTASTIC_PKI_OVERHEAD = 12;
 
-/** The decoded User protobuf (NodeInfo payload) */
-struct MeshtasticUser {
-    tt::std::string id;
-    tt::std::string longName;
-    tt::std::string shortName;
+struct MeshtasticKeyPair {
+    uint8_t privateKey[MESHTASTIC_PUBLIC_KEY_SIZE];
+    uint8_t publicKey[MESHTASTIC_PUBLIC_KEY_SIZE];
 };
 
 struct MeshtasticChannelKey {
@@ -81,17 +72,46 @@ bool meshtastic_read_header(const uint8_t* data, size_t length, MeshtasticHeader
 /** AES-CTR with the nonce made from the packet id and sender. Encrypts and decrypts. */
 bool meshtastic_crypt(const MeshtasticChannelKey& key, uint32_t packetId, uint32_t from, const uint8_t* input, uint8_t* output, size_t length);
 
-tt::std::vector<uint8_t> meshtastic_encode_data(const MeshtasticData& data);
+/** Generates a Curve25519 key pair */
+bool meshtastic_generate_key_pair(MeshtasticKeyPair* keyPair);
 
-/** @return false when the bytes are not a valid Data message */
-bool meshtastic_decode_data(const uint8_t* bytes, size_t length, MeshtasticData* data);
+/** Derives the public key of a Curve25519 private key */
+bool meshtastic_public_key_from_private(const uint8_t privateKey[MESHTASTIC_PUBLIC_KEY_SIZE], uint8_t publicKey[MESHTASTIC_PUBLIC_KEY_SIZE]);
 
-tt::std::vector<uint8_t> meshtastic_encode_user(const MeshtasticUser& user);
+/**
+ * Public key encryption of a direct message: AES-256-CCM with an 8-byte tag, keyed by the SHA-256 of the X25519 shared secret.
+ * @param[out] output receives @a length + MESHTASTIC_PKI_OVERHEAD bytes: the ciphertext, the tag and the 4-byte extra nonce
+ * @param[in] extraNonce must be random per packet, and not 0
+ */
+bool meshtastic_pki_encrypt(const uint8_t privateKey[MESHTASTIC_PUBLIC_KEY_SIZE], const uint8_t peerPublicKey[MESHTASTIC_PUBLIC_KEY_SIZE], uint32_t packetId, uint32_t from, uint32_t extraNonce, const uint8_t* input, size_t length, uint8_t* output);
 
-bool meshtastic_decode_user(const uint8_t* bytes, size_t length, MeshtasticUser* user);
+/**
+ * @param[in] length the size of @a input including MESHTASTIC_PKI_OVERHEAD
+ * @param[out] output receives @a length - MESHTASTIC_PKI_OVERHEAD bytes
+ * @return false when the tag doesn't match
+ */
+bool meshtastic_pki_decrypt(const uint8_t privateKey[MESHTASTIC_PUBLIC_KEY_SIZE], const uint8_t peerPublicKey[MESHTASTIC_PUBLIC_KEY_SIZE], uint32_t packetId, uint32_t from, const uint8_t* input, size_t length, uint8_t* output);
 
-/** A Routing message with error_reason NONE, the payload of an acknowledgement */
-tt::std::vector<uint8_t> meshtastic_encode_routing_ack();
+/**
+ * Encode a message of one of the Meshtastic protobufs, e.g. meshtastic_Data with meshtastic_Data_fields
+ * @param[out] length the encoded length, which is 0 for a message without fields
+ * @return false when it doesn't fit in @a capacity
+ */
+bool meshtastic_encode(const pb_msgdesc_t* fields, const void* message, uint8_t* buffer, size_t capacity, size_t* length);
+
+/** @return false when the bytes are not a valid message of the type that @a fields describes */
+bool meshtastic_decode(const pb_msgdesc_t* fields, const uint8_t* bytes, size_t length, void* message);
+
+/** Whether a Data message asks for a response, with want_response or the bitfield */
+bool meshtastic_wants_response(const meshtastic_Data& data);
+
+/**
+ * Build the URL that the Meshtastic apps open, or scan as a QR code, to add a channel:
+ * https://meshtastic.org/e/?add=true# and a ChannelSet with the channel, in URL-safe base64 without padding
+ * @param[in] psk the key of the channel, or the 1-byte index of a default key
+ * @return false when the name is too long for a Meshtastic channel, or the URL doesn't fit
+ */
+bool meshtastic_build_channel_url(const char* name, const uint8_t* psk, size_t pskLength, char* url, size_t urlSize);
 
 /** @return the node id in Meshtastic's "!aabbccdd" notation */
 tt::std::string meshtastic_node_id(uint32_t nodeNum);

@@ -36,16 +36,26 @@ private:
         /** Channel index, meaningful for messages without a peer */
         uint8_t channel;
         /** Hash of the peer address, 0 for channel messages */
-        uint32_t peerHash;
+        uint64_t peerHash;
+        /** Position of the backend id in backends, which the index can't tell otherwise without reading the message */
+        uint8_t backend;
+        bool outgoing;
     };
 
     static constexpr uint32_t PENDING = UINT32_MAX;
+    /** An id that is in no entry: the backend is unknown, or the table is full */
+    static constexpr uint8_t NO_BACKEND = UINT8_MAX;
 
     Limits limits;
     tt::std::string directory;
     uint8_t* buffer = nullptr;
+    bool opened = false;
+    bool flushWhenFull = true;
+    size_t bufferCapacity = 0;
     size_t bufferUsed = 0;
     tt::std::vector<IndexEntry> index;
+    /** The distinct backend ids in the index, so conversations are told apart exactly without reading messages */
+    tt::std::vector<tt::std::string> backends;
     tt::std::vector<uint32_t> segments;
     uint32_t currentSegmentSize = 0;
     uint32_t nextSeq = 1;
@@ -54,13 +64,19 @@ private:
     tt::std::string getSegmentPath(uint32_t segment) const;
     /** @return the end offset of the last valid record */
     uint32_t scanSegment(uint32_t segment);
-    static IndexEntry makeIndexEntry(const MeshMessage& message, uint32_t segment, uint32_t offset);
+    /** Same as scanSegment(), record by record, for when there is no memory to read the segment at once */
+    uint32_t scanSegmentStreaming(uint32_t segment);
+    uint8_t internBackend(const char* backend);
+    uint8_t findBackend(const char* backend) const;
+    IndexEntry makeIndexEntry(const MeshMessage& message, uint32_t segment, uint32_t offset);
     void applyRecord(uint8_t type, const uint8_t* payload, size_t length, uint32_t segment, uint32_t offset);
     error_t appendRecord(uint8_t type, const uint8_t* payload, size_t length, uint32_t seq);
     IndexEntry* findEntry(uint32_t seq);
     const IndexEntry* findEntry(uint32_t seq) const;
     error_t readEntry(const IndexEntry& entry, MeshMessage* message) const;
     void enforceBudget();
+    /** Removes the messages of the conversation from the index. The index decides, so no message is read. */
+    void eraseConversation(const char* backend, const MeshAddress* peer, uint8_t channel, uint32_t lastSeq);
 
 public:
     explicit MeshStore(const Limits& limits = DEFAULT_LIMITS);
@@ -75,6 +91,12 @@ public:
     /** Flush and close */
     void close();
 
+    /**
+     * Without flushing when full, add() and setDelivery() never access files: the buffer grows instead, up to 4 times its size.
+     * The owner then flushes from a task that can access files.
+     */
+    void setFlushWhenFull(bool enabled) { flushWhenFull = enabled; }
+
     /** Store a new message. Its seq is assigned by the store. */
     error_t add(MeshMessage* message);
 
@@ -82,7 +104,14 @@ public:
 
     error_t get(uint32_t seq, MeshMessage* message) const;
 
-    bool isOpen() const { return buffer != nullptr; }
+    /** Whether get() of @a seq reads a segment file, because the message isn't in the buffer anymore */
+    bool needsRead(uint32_t seq) const;
+
+    /** The delivery state of a message, from the index. Never reads a file. */
+    error_t getDelivery(uint32_t seq, enum MeshDeliveryState* delivery) const;
+
+    /** False while open() is still reading the segments, so other threads never see a half built index */
+    bool isOpen() const { return opened; }
 
     /** Oldest first: the messages with a seq above @a afterSeq */
     size_t getAfter(uint32_t afterSeq, MeshMessage* messages, size_t maxCount) const;
@@ -96,14 +125,37 @@ public:
      */
     size_t getConversation(const char* backend, const MeshAddress* peer, uint8_t channel, uint32_t beforeSeq, MeshMessage* messages, size_t maxCount) const;
 
-    /** Sequence numbers of outgoing messages of @a backend in the given delivery state, oldest first */
+    /**
+     * Delete the messages of one conversation of @a backend, see getConversation(). The deletion is recorded in the log.
+     * The text stays in the segment files until the oldest segments are deleted.
+     */
+    error_t removeConversation(const char* backend, const MeshAddress* peer, uint8_t channel);
+
+    /** Sequence numbers of outgoing messages of @a backend in the given delivery state, oldest first. Never reads a file. */
     tt::std::vector<uint32_t> findOutgoing(const char* backend, enum MeshDeliveryState delivery) const;
 
     /** Write the buffer to the current segment */
     error_t flush();
 
-    /** Flush when the buffer is mostly full or holds records older than @a maxAgeMs */
+    /** Whether the buffer is mostly full or holds records older than @a maxAgeMs */
+    bool shouldFlush(uint64_t nowMs, uint64_t maxAgeMs);
+
+    /** Flush when shouldFlush() */
     void flushIfNeeded(uint64_t nowMs, uint64_t maxAgeMs);
 
     size_t getMessageCount() const { return index.size(); }
+
+    /** The sequence number of the newest message, 0 when there is none. Sequence numbers are per store. */
+    uint32_t getLastSeq() const { return nextSeq - 1; }
+
+    /** Hash of a peer address, 0 for none, as the index keeps it */
+    static uint64_t hashPeerAddress(const MeshAddress* peer);
+
+    size_t countDelivery(enum MeshDeliveryState delivery) const {
+        size_t count = 0;
+        for (const auto& entry : index) {
+            count += entry.delivery == delivery ? 1 : 0;
+        }
+        return count;
+    }
 };

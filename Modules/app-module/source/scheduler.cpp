@@ -78,6 +78,8 @@ constexpr size_t APP_REAPER_STACK_DEPTH = 2048 / sizeof(StackType_t);
 namespace {
 
 struct TaskContext {
+    /** The id of the app's manifest, empty without one */
+    AppId app_id;
     const AppLoaderApi* loader;
     void* runtime;
     AppInstanceId app_instance_id;
@@ -137,6 +139,8 @@ void set_state(AppInstanceId app_instance_id, AppInstanceState state) {
 
 // Set while this thread is an app instance's task running AppLoaderApi::run().
 thread_local TaskContext* current_task_context = nullptr;
+
+std::atomic<AppTaskHook> task_hook = nullptr;
 
 #ifndef ESP_PLATFORM
 // On the simulator, a task ending itself unwinds its whole stack (pthread_exit()). After exit(), that
@@ -292,6 +296,14 @@ void app_task_main(void* context) {
 
     set_state(ctx->app_instance_id, APP_INSTANCE_STATE_ACTIVE);
 
+    if (const AppTaskHook hook = task_hook.load()) {
+        hook(ctx->app_id, true);
+    }
+
+    // Apps can share these files (e.g. esp-idf with newlib), where printf() prints nothing after a failed write
+    clearerr(stdout);
+    clearerr(stderr);
+
     current_task_context = ctx;
     int32_t result = ctx->loader->run(ctx->runtime, ctx->app_instance_id, app_arguments_count_null_terminated(ctx->argv), ctx->argv);
     current_task_context = nullptr;
@@ -301,6 +313,10 @@ void app_task_main(void* context) {
 
 // Everything after an app's AppLoaderApi::run() returned, or after it called exit(). Ends the calling task.
 void finish_app_task(TaskContext* ctx, int32_t result, bool exiting) {
+    if (const AppTaskHook hook = task_hook.load()) {
+        hook(ctx->app_id, false);
+    }
+
     // The platform might buffer stdout (e.g. esp-idf with newlib)
     // Do a manual flush to ensure data has been written:
     fflush(stdout);
@@ -490,6 +506,7 @@ error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext
 #endif
 
     auto* context = new (std::nothrow) TaskContext {
+        .app_id = {},
         .loader = loader,
         .runtime = runtime,
         .app_instance_id = app_instance_id,
@@ -502,6 +519,9 @@ error_t app_scheduler_start(AppInstanceId app_instance_id, const AppStartContext
         .cleanup = false,
     };
 
+    if (context != nullptr) {
+        strncpy(context->app_id, start_context->id, sizeof(context->app_id) - 1);
+    }
     if (context == nullptr) {
         LOG_E(TAG, "[instance %lu] Failed to allocate app", app_instance_id);
 #ifdef ESP_PLATFORM
@@ -633,6 +653,11 @@ void app_memory_record_free(size_t size) {
     }
 }
 
+bool app_scheduler_is_main_task(void) {
+    // Checked first: thread_local can't be read before the scheduler starts on ESP32
+    return get_current_app_id() != 0 && current_task_context != nullptr;
+}
+
 void app_scheduler_exit_current(int32_t status) {
     // Checked first: thread_local can't be read before the scheduler starts on ESP32
     if (get_current_app_id() == 0) {
@@ -647,3 +672,7 @@ void app_scheduler_exit_current(int32_t status) {
 }
 
 } // extern "C"
+
+void app_scheduler_set_task_hook(AppTaskHook hook) {
+    task_hook = hook;
+}

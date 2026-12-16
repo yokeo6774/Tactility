@@ -53,7 +53,6 @@ namespace service {
     namespace memorychecker { extern const ServiceManifest manifest; }
     namespace statusbar { extern const ServiceManifest manifest; }
 #ifdef ESP_PLATFORM
-    namespace displayidle { extern const ServiceManifest manifest; }
     namespace keyboardidle { extern const ServiceManifest manifest; }
 #endif
 }
@@ -136,14 +135,20 @@ static void onLvglStarted() {
     lvgl_unlock();
 
     // The launcher shows the icons right away. Icons that are still current are kept.
-    app::launcher::loadPackageIcons(nullptr);
-    app::launcher::loadSettingsIcons(nullptr);
+    // At boot, the boot app loads them while it shows its logo.
+    static bool started = false;
+    if (started) {
+        app::launcher::loadPackageIcons(nullptr);
+        app::launcher::loadSettingsIcons(nullptr);
+    }
+    started = true;
 
     // The statusbar fits itself into the top of round and rounded displays
     lvgl_statusbar_set_menu_callback(systemMenuShow);
     lvgl_statusbar_set_time_format_24h(settings::isTimeFormat24Hour());
     const SystemBarsConfig systemBarsConfig = {
         .show_menu = systemMenuShow,
+        .show_notifications = systemMenuShowNotifications,
         .resolve_layout = resolveSystemBarsLayout,
         .resolve_alignment = resolveSystemBarsAlignment,
         .on_screen_created = onScreenCreated,
@@ -156,9 +161,6 @@ static void onLvglStarted() {
 
     addService(service::statusbar::manifest);
     addService(service::memorychecker::manifest);
-#if defined(ESP_PLATFORM)
-    addService(service::displayidle::manifest);
-#endif
     if (device_exists_of_type(&IMU_TYPE)) {
         addService(service::autorotate::manifest);
     }
@@ -184,9 +186,6 @@ static void onLvglStopped() {
     }
 #if defined(CONFIG_TT_TDECK_WORKAROUND)
     check(service::removeService(service::keyboardidle::manifest.id));
-#endif
-#if defined(ESP_PLATFORM)
-    check(service::removeService(service::displayidle::manifest.id));
 #endif
     check(service::removeService(service::memorychecker::manifest.id));
     check(service::removeService(service::statusbar::manifest.id));
@@ -236,7 +235,7 @@ void start() {
             .on_start = onLvglStarted,
             .on_stop = onLvglStopped,
             .task_priority = THREAD_PRIORITY_HIGHER,
-            .task_stack_size = 9120,
+            .task_stack_size = 10144,
 #ifdef ESP_PLATFORM
             .task_affinity = getCpuAffinityConfiguration().graphics
 #endif

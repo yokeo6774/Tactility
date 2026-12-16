@@ -5,12 +5,12 @@
 #include <app/manifest.h>
 
 #include <tactility/concurrent/task_event_group.h>
+#include <tactility/std/vector.hpp>
 #include <tactility/time.h>
 
 #include <cstdio>
 #include <cstring>
 #include <memory>
-#include <vector>
 
 constexpr TickType_t OPERATION_TIMEOUT = pdMS_TO_TICKS(180000);
 constexpr size_t DESCRIPTION_MAX_SIZE = 2048;
@@ -18,13 +18,19 @@ constexpr size_t DESCRIPTION_MAX_SIZE = 2048;
 static void print_usage() {
     printf(
         "usage: apphub <command>\n"
+        "  list\n"
         "  refresh\n"
         "  search [query]\n"
         "  updates\n"
         "  info <id>\n"
-        "  install <id>\n"
+        "  install <id>|all\n"
         "  update\n"
         "  remove <id>\n"
+        "  repo [list]\n"
+        "  repo add <url> --yes\n"
+        "  repo remove <url>\n"
+        "  repo enable <url>\n"
+        "  repo disable <url>\n"
     );
 }
 
@@ -96,10 +102,10 @@ static error_t refresh(const char* /*id*/, uint32_t* operation_id) {
 }
 
 /** Collects the apps first, as printing can block while app_hub_search() holds the service's lock */
-static std::vector<AppHubApp> search(const char* query) {
-    std::vector<AppHubApp> apps;
+static tt::std::vector<AppHubApp> search(const char* query) {
+    tt::std::vector<AppHubApp> apps;
     app_hub_search(query, [](const AppHubApp* app, void* context) {
-        static_cast<std::vector<AppHubApp>*>(context)->push_back(*app);
+        static_cast<tt::std::vector<AppHubApp>*>(context)->push_back(*app);
         return true;
     }, &apps);
     return apps;
@@ -127,8 +133,14 @@ static int command_refresh() {
     return 0;
 }
 
-static int command_search(int argc, char* argv[], bool updates_only) {
-    if (argc > 3 || (updates_only && argc > 2)) {
+enum class SearchFilter {
+    All,
+    Installed,
+    Updates
+};
+
+static int command_search(int argc, char* argv[], SearchFilter filter) {
+    if (argc > 3 || (filter != SearchFilter::All && argc > 2)) {
         print_usage();
         return 1;
     }
@@ -136,14 +148,25 @@ static int command_search(int argc, char* argv[], bool updates_only) {
     const auto apps = search(argc == 3 ? argv[2] : nullptr);
     size_t count = 0;
     for (const auto& app : apps) {
-        if (!updates_only || app.update_available) {
-            print_app(app);
-            count++;
+        if ((filter == SearchFilter::Installed && !app.installed) || (filter == SearchFilter::Updates && !app.update_available)) {
+            continue;
         }
+        print_app(app);
+        count++;
     }
     if (count == 0) {
-        printf(updates_only ? "No updates available\n" : "No apps found. Run 'apphub refresh' to download the catalog.\n");
-    } else if (!updates_only) {
+        switch (filter) {
+            case SearchFilter::All:
+                printf("No apps found. Run 'apphub refresh' to download the catalog.\n");
+                break;
+            case SearchFilter::Installed:
+                printf("No apps installed\n");
+                break;
+            case SearchFilter::Updates:
+                printf("No updates available\n");
+                break;
+        }
+    } else if (filter != SearchFilter::Updates) {
         printf("(* = installed, ^ = update available)\n");
     }
     return 0;
@@ -171,7 +194,7 @@ static int command_info(int argc, char* argv[]) {
 
     auto description = std::make_unique<char[]>(DESCRIPTION_MAX_SIZE);
     AppHubAppDetails details {};
-    if (app.in_catalog && app_hub_get_details(app.id, description.get(), DESCRIPTION_MAX_SIZE, &details) == ERROR_NONE) {
+    if (app.in_catalog && app_hub_get_details(app.id, description.get(), DESCRIPTION_MAX_SIZE, &details, nullptr) == ERROR_NONE) {
         printf("version: %s\n", details.version_name);
         if (!details.compatible) {
             printf("compatible: no\n");
@@ -183,22 +206,69 @@ static int command_info(int argc, char* argv[]) {
     return 0;
 }
 
+/** Installs an app that isn't installed, or updates an installed one */
+static error_t install_app(const AppHubApp& app) {
+    const char* id = app.id;
+    printf(app.installed ? "Updating %s...\n" : "Installing %s...\n", id);
+    const error_t error = run_and_wait(id, app_hub_install, APP_HUB_EVENT_INSTALLED);
+    if (error == ERROR_NOT_SUPPORTED) {
+        printf("apphub: %s is not compatible with this device\n", id);
+    } else if (error != ERROR_NONE) {
+        report_error(app.installed ? "update" : "install", error);
+    } else {
+        printf(app.installed ? "Updated %s\n" : "Installed %s\n", id);
+    }
+    return error;
+}
+
+/** Installs the catalog apps that aren't installed, and updates the installed ones that have a newer version */
+static int command_install_all() {
+    size_t count = 0;
+    size_t failed = 0;
+    size_t incompatible = 0;
+    for (const auto& app : search(nullptr)) {
+        if (!app.in_catalog || (app.installed && !app.update_available)) {
+            continue;
+        }
+        count++;
+        const error_t error = install_app(app);
+        if (error == ERROR_NOT_SUPPORTED) {
+            incompatible++;
+        } else if (error != ERROR_NONE) {
+            failed++;
+        }
+    }
+    if (failed > 0) {
+        printf("apphub: %zu of %zu apps failed to install\n", failed, count);
+        return 1;
+    }
+    if (incompatible > 0) {
+        printf("Skipped %zu apps that are not compatible with this device. The others are installed and up to date.\n", incompatible);
+    } else {
+        printf("All apps are installed and up to date\n");
+    }
+    return 0;
+}
+
 static int command_install(int argc, char* argv[]) {
     if (argc != 3) {
-        printf("usage: apphub install <id>\n");
+        printf("usage: apphub install <id>|all\n");
         return 1;
+    }
+    if (strcmp(argv[2], "all") == 0) {
+        return command_install_all();
     }
 
-    printf("Installing %s...\n", argv[2]);
-    const error_t error = run_and_wait(argv[2], app_hub_install, APP_HUB_EVENT_INSTALLED);
-    if (error == ERROR_NOT_FOUND) {
+    AppHubApp app {};
+    if (app_hub_get_app(argv[2], &app) != ERROR_NONE || !app.in_catalog) {
         printf("apphub: %s is not in the catalog\n", argv[2]);
         return 1;
-    } else if (error != ERROR_NONE) {
-        return report_error("install", error);
     }
-    printf("Installed %s\n", argv[2]);
-    return 0;
+    if (app.installed && !app.update_available) {
+        printf("%s is up to date\n", app.id);
+        return 0;
+    }
+    return install_app(app) == ERROR_NONE ? 0 : 1;
 }
 
 static error_t update_all(const char* /*id*/, uint32_t* operation_id) {
@@ -264,6 +334,75 @@ static int command_remove(int argc, char* argv[]) {
     return 0;
 }
 
+static int command_repo_list() {
+    app_hub_repository_for_each([](const AppHubRepository* repository, void*) {
+        printf("%c %s%s\n", repository->enabled ? '*' : ' ', repository->url, repository->official ? " (official)" : "");
+        return true;
+    }, nullptr);
+    printf("(* = enabled)\n");
+    return 0;
+}
+
+static int command_repo(int argc, char* argv[]) {
+    if (argc == 2 || (argc == 3 && strcmp(argv[2], "list") == 0)) {
+        return command_repo_list();
+    }
+    const bool adding = argc >= 3 && strcmp(argv[2], "add") == 0;
+    if (adding ? (argc != 4 && argc != 5) : argc != 4) {
+        print_usage();
+        return 1;
+    }
+
+    const char* action = argv[2];
+    const char* url = argv[3];
+    error_t error;
+    if (adding) {
+        if (argc != 5 || strcmp(argv[4], "--yes") != 0) {
+            printf(
+                "WARNING: apps from a third party repository are not checked by the Tactility project.\n"
+                "They can contain harmful software that steals your data or damages your device.\n"
+                "Only add repositories that you trust.\n"
+                "To add it anyway, run: apphub repo add %s --yes\n",
+                url
+            );
+            return 1;
+        }
+        error = app_hub_repository_add(url);
+    } else if (strcmp(action, "remove") == 0) {
+        error = app_hub_repository_remove(url);
+    } else if (strcmp(action, "enable") == 0) {
+        error = app_hub_repository_set_enabled(url, true);
+    } else if (strcmp(action, "disable") == 0) {
+        error = app_hub_repository_set_enabled(url, false);
+    } else {
+        print_usage();
+        return 1;
+    }
+
+    switch (error) {
+        case ERROR_NONE:
+            printf("Done. The catalog is being refreshed.\n");
+            return 0;
+        case ERROR_INVALID_ARGUMENT:
+            printf("apphub: the URL must start with https://\n");
+            return 1;
+        case ERROR_ALREADY_EXISTS:
+            printf("apphub: that repository is in the list already\n");
+            return 1;
+        case ERROR_OUT_OF_RANGE:
+            printf("apphub: there can be at most %d repositories\n", APP_HUB_REPOSITORY_MAX_COUNT);
+            return 1;
+        case ERROR_NOT_FOUND:
+            printf("apphub: unknown repository: %s\n", url);
+            return 1;
+        case ERROR_NOT_ALLOWED:
+            printf("apphub: the official repository can be disabled, but not removed\n");
+            return 1;
+        default:
+            return report_error(action, error);
+    }
+}
+
 static int32_t app_hub_command_main(int argc, char* argv[]) {
     if (argc < 2 || strcmp(argv[1], "help") == 0) {
         print_usage();
@@ -271,12 +410,14 @@ static int32_t app_hub_command_main(int argc, char* argv[]) {
     }
 
     const char* command = argv[1];
-    if (strcmp(command, "refresh") == 0) {
+    if (strcmp(command, "list") == 0) {
+        return command_search(argc, argv, SearchFilter::Installed);
+    } else if (strcmp(command, "refresh") == 0) {
         return command_refresh();
     } else if (strcmp(command, "search") == 0) {
-        return command_search(argc, argv, false);
+        return command_search(argc, argv, SearchFilter::All);
     } else if (strcmp(command, "updates") == 0) {
-        return command_search(argc, argv, true);
+        return command_search(argc, argv, SearchFilter::Updates);
     } else if (strcmp(command, "info") == 0) {
         return command_info(argc, argv);
     } else if (strcmp(command, "install") == 0) {
@@ -285,6 +426,8 @@ static int32_t app_hub_command_main(int argc, char* argv[]) {
         return command_update(argc);
     } else if (strcmp(command, "remove") == 0) {
         return command_remove(argc, argv);
+    } else if (strcmp(command, "repo") == 0) {
+        return command_repo(argc, argv);
     }
 
     printf("apphub: unknown command: %s\n", command);

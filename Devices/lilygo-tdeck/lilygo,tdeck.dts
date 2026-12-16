@@ -1,19 +1,17 @@
 /dts-v1/;
 
+/include/ "dts/esp32s3.dtsi"
+
 #include <tactility/bindings/battery_sense.h>
 #include <tactility/bindings/root.h>
 #include <tactility/bindings/esp32_adc_oneshot.h>
-#include <tactility/bindings/esp32_ble.h>
-#include <tactility/bindings/esp32_gpio.h>
 #include <tactility/bindings/esp32_usbhost.h>
 #include <tactility/bindings/esp32_grove.h>
 #include <tactility/bindings/esp32_i2c_master.h>
 #include <tactility/bindings/esp32_i2s.h>
-#include <tactility/bindings/esp32_pwm_ledc.h>
-#include <tactility/bindings/pwm_backlight.h>
+#include <tactility/bindings/pulse_count_backlight.h>
 #include <tactility/bindings/esp32_sdspi.h>
 #include <tactility/bindings/esp32_spi.h>
-#include <tactility/bindings/esp32_wifi_pinned.h>
 #include <tactility/bindings/esp32_uart.h>
 #include <tactility/bindings/esp32_usbdevice.h>
 
@@ -43,19 +41,6 @@
 		io-channel = <&adc0 0>;
 		reference-voltage-mv = <3300>;
 		multiplier = <2110>;
-	};
-
-	wifi0 {
-		compatible = "espressif,esp32-wifi-pinned";
-	};
-
-	ble0 {
-		compatible = "espressif,esp32-ble";
-	};
-
-	gpio0 {
-		compatible = "espressif,esp32-gpio";
-		gpio-count = <49>;
 	};
 
 	trackball {
@@ -135,22 +120,13 @@
 		};
 	};
 
-	display_backlight_pwm {
-		compatible = "espressif,esp32-pwm-ledc";
-		pin = <&gpio0 42 GPIO_FLAG_NONE>;
-		// 32 KHz and higher causes the screen to start dimming again above 80% brightness
-		// when moving the brightness slider rapidly from a lower setting to 100% (debug-traced, not a slider bug).
-		period-ns = <33333>;
-		ledc-timer = <0>;
-		ledc-channel = <0>;
-	};
-
+	// AW9364 backlight driver IC with 16 levels of pulse dimming (U9 in the schematic)
 	display_backlight {
-		compatible = "pwm-backlight";
+		compatible = "pulse-count-backlight";
 		// Off by default so dispaly power-on won't show the screen from before the last power loss.
 		// The display backlight is turned on during the boot process.
 		status = "disabled";
-		pwm = <&display_backlight_pwm>;
+		pin = <&gpio0 42 GPIO_FLAG_NONE>;
 	};
 
 	spi0 {
@@ -170,7 +146,8 @@
 			swap-xy;
 			mirror-x;
 			invert-color;
-			gamma-curve = <2>;
+			// Curve 0 gives proper contrast and no image retention on this panel. See Documentation/adr/0001.
+			gamma-curve = <0>;
 			pixel-clock-hz = <62500000>;
 			pin-dc = <&gpio0 11 GPIO_FLAG_NONE>;
 			backlight = <&display_backlight>;
