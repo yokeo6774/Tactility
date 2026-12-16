@@ -5,14 +5,15 @@ on:
 
 permissions: read-all
 
+env:
+  TT_RELEASE_VERSION: "0.8.0-aac"
+  TT_RELEASE_SOURCE: "yokeo6774/Tactility"
+
 jobs:
   BuildSdkEsp32S3:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-        env:
-          TT_RELEASE_VERSION: "0.8.0-aac"
-          TT_RELEASE_SOURCE: "yokeo6774/Tactility"
         with:
           persist-credentials: false
       - name: "Build SDK (generic-esp32s3)"
